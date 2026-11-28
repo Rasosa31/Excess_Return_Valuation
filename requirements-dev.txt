@@ -1,0 +1,5 @@
+# requirements-dev.txt
+# Packages needed for development and testing
+pytest>=7.0
+# (optional) coverage reporting
+pytest-cov>=4.0
