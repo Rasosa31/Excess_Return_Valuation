@@ -202,7 +202,7 @@ def main():
         # ---------------------------------------------------
         # 1️⃣ Pestañas de visualización
         # ---------------------------------------------------
-        tab_summary, tab_detail, tab_charts, tab_method = st.tabs(["Resumen", "Detalle", "Gráficos", "Metodología Numérica"])
+        tab_summary, tab_detail, tab_charts, tab_method, tab_terminal = st.tabs(["Resumen", "Detalle", "Gráficos", "Metodología Numérica", "Valor Terminal"])
 
         # ---- Resumen ----
         with tab_summary:
@@ -307,6 +307,31 @@ def main():
 **Referencias**: Aswath Damodaran, *Investment Valuation*, capítulo "Excess Return Model".
 """
             st.markdown(method_md)
+            # ---- Valor Terminal ----
+            with tab_terminal:
+                st.subheader("Cálculo del Valor Terminal")
+                # Parámetros usados (dinámicos)
+                param_md = f"""
+| Parámetro | Valor |
+|-----------|-------|
+| **ROE_terminal** | {inputs.roe_terminal:.2%} |
+| **K_e** | {result['ke']:.4f} |
+| **g_terminal** | {inputs.g_terminal:.2%} |
+"""
+                st.markdown(param_md)
+                # Paso a paso
+                step_md = f"""
+| Paso | Cálculo | Resultado |
+|------|---------|-----------|
+| 1 | **BV_N** (último BV_Final) | {last['BV_Final']:.2f} |
+| 2 | **NI_(N+1)** = BV_N × ROE_terminal | {ni_n_plus_1:,.2f} |
+| 3 | **Cargo de capital** = BV_N × K_e | {last['BV_Final'] * result['ke']:.2f} |
+| 4 | **Exceso_(N+1)** = NI_(N+1) - Cargo de capital | {excess_n_plus_1:,.2f} |
+| 5 | **TV** = Exceso_(N+1) / (K_e - g) | {tv:,.2f} |
+| 6 | **PV_TV** = TV × (1+K_e)^(-years) | {pv_tv:,.2f} |
+"""
+                st.markdown(step_md)
+
 
     else:
         st.info("Configure los parámetros en la barra lateral y haga clic en **Run valuation** para ejecutar el modelo.")
