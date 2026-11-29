@@ -5,6 +5,7 @@
 
 import json
 import streamlit as st
+from datetime import date
 from excess_return_model import ExcessReturnInputs, calculate_excess_return_valuation
 
 
@@ -55,11 +56,16 @@ def main():
         except Exception as exc:
             st.sidebar.error(f"Error al leer JSON: {exc}")
 
-    st.sidebar.header("🔧 Parámetros de Entrada")
-    preset = st.sidebar.selectbox(
-        "Preset inicial",
-        ["Nu Holdings (NU - 10 años)", "Segmento Financiero (GE/DE - 5 años)"],
+    # Nombre de la compañía a valorar (texto libre)
+    company_name = st.sidebar.text_input(
+        "Nombre de la compañía",
+        value="",
+        placeholder="Ej. Nu Holdings",
     )
+    # Usamos el nombre como "preset" solo para cargar valores por defecto.
+    # Si el usuario deja el campo vacío, tomamos el preset "Nu" por defecto.
+    preset = company_name if company_name else "Nu Holdings (NU - 10 años)"
+
 
     # Default values for the chosen preset
     if preset.startswith("Nu"):
@@ -107,6 +113,9 @@ def main():
         step=50.0,
         key="net_income_initial",
     )
+    # Fecha de elaboración de la valoración
+    valuation_date = st.sidebar.date_input("Fecha de elaboración de la valoración", value=date.today())
+    st.session_state["valuation_date"] = valuation_date
 
     # ROE inicial se calcula automáticamente a partir de NI₀ / BV₀
     roe_initial_calc = net_income_initial / bv_0 if bv_0 != 0 else 0.0
@@ -239,7 +248,12 @@ def main():
         # ---- Detalle ----
         with tab_detail:
             st.subheader("Proyección Año a Año")
-            st.dataframe(result["schedule"], use_container_width=True)
+            # Formatear todas las columnas numéricas con separador de miles y 2 decimales
+            df_display = result["schedule"].copy()
+            # Utilizamos Styler para que Streamlit renderice la tabla ya formateada en HTML
+            styled = df_display.style.format("{:,.2f}")
+            st.markdown(styled.to_html(), unsafe_allow_html=True)
+
 
         # ---- Gráficos ----
         with tab_charts:
