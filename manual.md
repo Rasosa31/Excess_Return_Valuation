@@ -63,7 +63,7 @@ Todos los cálculos están implementados en la función `calculate_excess_return
 | **Prima de riesgo de mercado (ERP, %)** | Diferencial esperado entre el mercado y la tasa libre. | Estudios de mercado (Damodaran, Reuters). | 4.50 % → `0.045`. |
 | **Prima de riesgo país (CRP, %)** | Riesgo adicional por operar en un país emergente. | Rating del país, spreads de bonos soberanos. | 0 % para EE. UU., 2 %‑3 % para América Latina típica. |
 | **Crecimiento terminal (g, %)** | Crecimiento esperado a perpetuidad después de N años. | PIB de largo plazo, crecimiento del sector. | Debe ser **menor que Ke**; 3 % (`0.03`) es una práctica frecuente. |
-| **Horizonte (años, N)** | Número de años de proyección explícita. | Decisión del analista (5‑10 años típico). | Cada año se mostrará en la tabla “Proyección Año a Año”. |
+| **Horizonte (años, N)** | Número de años de proyección explícita. | Decisión del analista (5‑10 años típico). | Cada año se mostrará en la tabla de la pestaña **FCFE**. |
 | **Número de acciones (opcional)** | Cantidad total de acciones en circulación. | Reporte de capitalización (10‑M, 100‑M, …). | Si se deja vacío, solo se mostrará el equity total. |
 | **Fecha de elaboración de la valoración** | Fecha en la que se realiza la valoración. | Manual (fecha de hoy). | Se guarda en `session_state` y aparece en el informe. |
 
@@ -101,12 +101,13 @@ streamlit run app.py
 ### Qué esperar
 - Se abrirá una pestaña del navegador en `http://localhost:8501`.
 - En la barra lateral tendrás todas las cajas descritas en la sección 3.
-- Tras rellenar los parámetros y pulsar **Run valuation**, la app mostrará:
-  - **Resumen** (KPIs y equity). 
-  - **Detalle** (tabla año a año con números formateados). 
-  - **Gráficos** (evolución del ROE y del exceso). 
-  - **Metodología Numérica** (cálculos paso a paso con LaTeX). 
-  - Botón para **exportar** a JSON y usar el importador.
+- Tras rellenar los parámetros y pulsar **Run valuation**, la app mostrará 6 pestañas:
+  - **Resumen:** KPIs principales (`Valor Patrimonio`, `P/BV Implícito`, `Kₑ`, `Valor por Acción`), composición porcentual del valor ($BV_0$, $\text{VP Excesos}$, $PV_{TV}$), supuestos clave y botón para **exportar a JSON**.
+  - **FCFE:** Proyección año a año del Flujo de Caja Libre al Accionista (`FCFE = Utilidad Neta × Payout`), exceso de retorno y valor presente, con métricas acumuladas y descarga a **CSV**.
+  - **Gráficos:** Evolución del ROE, utilidad neta y valor presente del exceso de retorno.
+  - **Cálculo detallado:** Desarrollo didáctico en 5 pasos con fórmula general en LaTeX, métricas resumen y consolidación del patrimonio.
+  - **Valor Terminal:** Desglose de la perpetuidad ($TV_N$ y $PV_{TV}$), spread terminal ($ROE_{\text{terminal}} - K_e$) e interpretación automática.
+  - **Ke:** Cálculo paso a paso del Costo del Equity ($K_e = R_f + \beta \cdot ERP + CRP$).
 
 ### Actualizar el código
 Si deseas incorporar cambios futuros:
