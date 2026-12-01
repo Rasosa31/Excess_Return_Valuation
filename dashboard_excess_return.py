@@ -202,18 +202,57 @@ def main():
         # ---------------------------------------------------
         # 1️⃣ Pestañas de visualización
         # ---------------------------------------------------
-        tab_summary, tab_detail, tab_charts, tab_method, tab_terminal = st.tabs(["Resumen", "Detalle", "Gráficos", "Metodología Numérica", "Valor Terminal"])
+        tab_summary, tab_detail, tab_charts, tab_method, tab_terminal, tab_ke = st.tabs(
+            ["Resumen", "FCFE", "Gráficos", "Cálculo detallado", "Valor Terminal", "Ke"]
+        )
 
         # ---- Resumen ----
         with tab_summary:
+            display_company = company_name.strip() if company_name.strip() else "Caso Base (Nu Holdings)"
+            st.subheader(f"Resumen Ejecutivo · {display_company}")
+            st.caption(f"Fecha de valoración: {valuation_date.strftime('%Y-%m-%d')} · Horizonte explícito: {years} años")
+
             c1, c2, c3, c4 = st.columns(4)
             c1.metric("Valor Patrimonio ($M)", f"${result['equity_value']:,.1f}")
-            c2.metric("P/BV Implícito", f"{result['implied_pbv']:.2f}x")
+            c2.metric("P/BV Implícito", f"{result['implied_pbv']:.2f}x" if result["implied_pbv"] is not None else "N/A")
             c3.metric("Costo Patrimonio (Kₑ)", f"{result['ke']:.2%}")
             if result["value_per_share"] is not None:
                 c4.metric("Valor por Acción ($)", f"${result['value_per_share']:.2f}")
             else:
                 c4.metric("VP Exceso + VT ($M)", f"${result['pv_excess_sum'] + result['pv_tv']:,.1f}")
+
+            st.markdown("---")
+            col_bridge, col_assumptions = st.columns(2)
+
+            eq_val = result["equity_value"]
+            pct_bv0 = (inputs.bv_0 / eq_val) if eq_val else 0.0
+            pct_pv_ex = (result["pv_excess_sum"] / eq_val) if eq_val else 0.0
+            pct_pv_tv = (result["pv_tv"] / eq_val) if eq_val else 0.0
+
+            with col_bridge:
+                st.markdown("**Composición del Valor del Patrimonio**")
+                bridge_md = f"""
+| Componente | Monto ($M) | % del Total |
+|------------|------------|-------------|
+| Patrimonio Contable Inicial ($BV_0$) | ${inputs.bv_0:,.1f} | {pct_bv0:.1%} |
+| VP Excesos de Retorno (Años 1–{inputs.years}) | ${result['pv_excess_sum']:,.1f} | {pct_pv_ex:.1%} |
+| VP Valor Terminal ($PV_{{TV}}$) | ${result['pv_tv']:,.1f} | {pct_pv_tv:.1%} |
+| **Valor Total del Patrimonio** | **${eq_val:,.1f}** | **100.0%** |
+"""
+                st.markdown(bridge_md)
+
+            with col_assumptions:
+                st.markdown("**Supuestos Clave del Modelo**")
+                assumptions_md = f"""
+| Parámetro | Valor |
+|-----------|-------|
+| ROE (Inicial → Terminal) | {inputs.roe_initial:.2%} → {inputs.roe_terminal:.2%} |
+| Payout (Inicial → Terminal) | {inputs.payout_initial:.2%} → {inputs.payout_terminal:.2%} |
+| Costo del Patrimonio ($K_e$) | {result['ke']:.2%} |
+| Crecimiento Terminal ($g$) | {inputs.g_terminal:.2%} |
+| Spread Terminal ($ROE_{{\\text{{term}}}} - K_e$) | {inputs.roe_terminal - result['ke']:+.2%} |
+"""
+                st.markdown(assumptions_md)
 
             # Botón para exportar resultados a JSON
             export_dict = {
@@ -245,14 +284,75 @@ def main():
                 mime="application/json",
             )
 
-        # ---- Detalle ----
+        # ---- FCFE ----
         with tab_detail:
-            st.subheader("Proyección Año a Año")
-            # Formatear todas las columnas numéricas con separador de miles y 2 decimales
-            df_display = result["schedule"].copy()
-            # Utilizamos Styler para que Streamlit renderice la tabla ya formateada en HTML
-            styled = df_display.style.format("{:,.2f}")
-            st.markdown(styled.to_html(), unsafe_allow_html=True)
+            st.subheader("Proyección de FCFE y Exceso de Retorno (Año a Año)")
+            st.caption(
+                "En entidades financieras, el Flujo de Caja Libre al Accionista (FCFE) equivale a las "
+                "utilidades distribuidas: **FCFE = Utilidad Neta × Payout**, mientras que el monto retenido "
+                "incrementa el patrimonio contable (BV) del año siguiente."
+            )
+
+            df_fcfe = result["schedule"].copy()
+            df_fcfe["FCFE"] = df_fcfe["Utilidad_Neta"] * df_fcfe["Payout"]
+
+            # Métricas rápidas de la proyección
+            f1, f2, f3 = st.columns(3)
+            f1.metric("Utilidad Neta Acumulada ($M)", f"${df_fcfe['Utilidad_Neta'].sum():,.1f}")
+            f2.metric("FCFE Acumulado ($M)", f"${df_fcfe['FCFE'].sum():,.1f}")
+            f3.metric("VP Exceso de Retorno ($M)", f"${result['pv_excess_sum']:,.1f}")
+
+            df_display = df_fcfe[
+                [
+                    "Año",
+                    "BV_Inicial",
+                    "ROE",
+                    "Utilidad_Neta",
+                    "Payout",
+                    "FCFE",
+                    "Cargo_Capital",
+                    "Exceso_Retorno",
+                    "Factor_Descuento",
+                    "VP_Exceso",
+                    "BV_Final",
+                ]
+            ].rename(
+                columns={
+                    "BV_Inicial": "BV Inicial ($M)",
+                    "Utilidad_Neta": "Utilidad Neta ($M)",
+                    "FCFE": "FCFE ($M)",
+                    "Cargo_Capital": "Cargo Capital ($M)",
+                    "Exceso_Retorno": "Exceso Retorno ($M)",
+                    "Factor_Descuento": "Factor Desc.",
+                    "VP_Exceso": "VP Exceso ($M)",
+                    "BV_Final": "BV Final ($M)",
+                }
+            )
+
+            styled = df_display.style.format(
+                {
+                    "Año": "{:.0f}",
+                    "BV Inicial ($M)": "{:,.2f}",
+                    "ROE": "{:.2%}",
+                    "Utilidad Neta ($M)": "{:,.2f}",
+                    "Payout": "{:.2%}",
+                    "FCFE ($M)": "{:,.2f}",
+                    "Cargo Capital ($M)": "{:,.2f}",
+                    "Exceso Retorno ($M)": "{:,.2f}",
+                    "Factor Desc.": "{:.4f}",
+                    "VP Exceso ($M)": "{:,.2f}",
+                    "BV Final ($M)": "{:,.2f}",
+                }
+            )
+            st.dataframe(styled, hide_index=True, width="stretch")
+
+            csv_bytes = df_display.to_csv(index=False).encode("utf-8")
+            st.download_button(
+                label="📥 Descargar tabla FCFE (CSV)",
+                data=csv_bytes,
+                file_name="fcfe_excess_return_schedule.csv",
+                mime="text/csv",
+            )
 
 
         # ---- Gráficos ----
@@ -266,72 +366,239 @@ def main():
             st.line_chart(chart_df[["ROE"]])
             st.bar_chart(chart_df[["NI", "PV_Exceso"]])
 
-        # ---- Metodología ----
+        # ---- Cálculo detallado ----
         with tab_method:
-            st.subheader("Metodología Numérica")
-            # ---------- Cálculos numéricos para mostrar ----------
-            # Primer año (t=1) y último año (t=N) de la tabla
+            st.subheader("Cálculo detallado del Modelo de Exceso de Retorno")
+            st.caption(
+                "El valor del patrimonio equivale al patrimonio contable inicial más el valor presente "
+                "de los excesos de retorno futuros (la utilidad neta que supera el costo de oportunidad del capital)."
+            )
+            st.latex(
+                r"\text{Equity Value} = BV_0 + \sum_{t=1}^{N} \frac{\text{Exceso}_t}{(1 + K_e)^t} + \frac{TV_N}{(1 + K_e)^N}"
+            )
+
             first = result["schedule"].iloc[0]
             last = result["schedule"].iloc[-1]
-            # Cálculo del año N+1 (exceso y valor terminal)
+            ni_0 = inputs.bv_0 * inputs.roe_initial
             bv_n = last["BV_Final"]
             ni_n_plus_1 = bv_n * inputs.roe_terminal
-            excess_n_plus_1 = ni_n_plus_1 - (bv_n * result["ke"])
-            tv = excess_n_plus_1 / (result["ke"] - inputs.g_terminal)
-            pv_tv = tv * ((1 + result["ke"]) ** (-inputs.years))
+            capital_charge_n_plus_1 = bv_n * result["ke"]
+            excess_n_plus_1 = ni_n_plus_1 - capital_charge_n_plus_1
+            tv = result["tv_at_n"]
+            pv_tv = result["pv_tv"]
+            pv_excess_sum = result["pv_excess_sum"]
+            equity_val = result["equity_value"]
 
-            method_md = f"""
-**Paso 1 – Datos iniciales**
-- BV₀ = {inputs.bv_0:,.2f}
-- NI₀ = {inputs.bv_0 * inputs.roe_initial:,.2f}
-- ROE₀ = NI₀ / BV₀ = {inputs.roe_initial:.2%}
+            # Resumen visual de los 3 componentes
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("1. Patrimonio Inicial (BV₀)", f"${inputs.bv_0:,.2f}M")
+            m2.metric(f"2. VP Excesos (1–{inputs.years})", f"${pv_excess_sum:,.2f}M")
+            m3.metric("3. VP Valor Terminal", f"${pv_tv:,.2f}M")
+            m4.metric("Valor del Patrimonio", f"${equity_val:,.2f}M")
 
-**Paso 2 – Proyección de ROE y Payout** (año 1 y año N)
-- ROE₁ = {first["ROE"]:.2%}, Payout₁ = {first["Payout"]:.2%}
-- ROE_N = {last["ROE"]:.2%}, Payout_N = {last["Payout"]:.2%}
+            st.markdown("---")
 
-**Paso 3 – Cálculo del exceso de retorno** (año 1)
-- Exceso₁ = NI₁ - (BV₀ × Kₑ) = {first["Exceso_Retorno"]:,.2f}
-- PV(Exceso₁) = {first["VP_Exceso"]:,.2f}
-
-**Paso 4 – Valor terminal**
-- NI_{{N+1}} = BV_N × ROE_terminal = {ni_n_plus_1:,.2f}
-- Exceso_{{N+1}} = NI_{{N+1}} - (BV_N × Kₑ) = {excess_n_plus_1:,.2f}
-- TV = Exceso_{{N+1}} / (Kₑ - g) = {tv:,.2f}
-- PV_TV = {pv_tv:,.2f}
-
-**Paso 5 – Valor del capital propio**
-- Equity Value = BV₀ + Σ PV(Exceso_t) + PV_TV = {result["equity_value"]:,.2f}
-- Valor por acción (si se indica) = {result["value_per_share"] if result["value_per_share"] is not None else "N/A":,.2f}
-
-**Referencias**: Aswath Damodaran, *Investment Valuation*, capítulo "Excess Return Model".
+            # Paso 1
+            st.markdown("#### Paso 1 · Punto de partida ($t = 0$)")
+            st.markdown(
+                "Se parte del patrimonio contable actual ($BV_0$), la utilidad neta inicial ($NI_0$) "
+                "y el costo del patrimonio ($K_e$) calculado en la pestaña **Ke**."
+            )
+            paso1_md = f"""
+| Concepto | Fórmula | Valor |
+|----------|---------|-------|
+| Patrimonio contable inicial ($BV_0$) | Dato de entrada | ${inputs.bv_0:,.2f}M |
+| Utilidad neta inicial ($NI_0$) | Dato de entrada | ${ni_0:,.2f}M |
+| ROE inicial ($ROE_0$) | $NI_0 / BV_0 = {ni_0:,.2f} / {inputs.bv_0:,.2f}$ | {inputs.roe_initial:.2%} |
+| Costo del Equity ($K_e$) | $R_f + (\\beta \\times ERP) + CRP$ | {result['ke']:.2%} |
 """
-            st.markdown(method_md)
-            # ---- Valor Terminal ----
-            with tab_terminal:
-                st.subheader("Cálculo del Valor Terminal")
-                # Parámetros usados (dinámicos)
-                param_md = f"""
-| Parámetro | Valor |
-|-----------|-------|
-| **ROE_terminal** | {inputs.roe_terminal:.2%} |
-| **K_e** | {result['ke']:.4f} |
-| **g_terminal** | {inputs.g_terminal:.2%} |
-"""
-                st.markdown(param_md)
-                # Paso a paso
-                step_md = f"""
-| Paso | Cálculo | Resultado |
-|------|---------|-----------|
-| 1 | **BV_N** (último BV_Final) | {last['BV_Final']:.2f} |
-| 2 | **NI_(N+1)** = BV_N × ROE_terminal | {ni_n_plus_1:,.2f} |
-| 3 | **Cargo de capital** = BV_N × K_e | {last['BV_Final'] * result['ke']:.2f} |
-| 4 | **Exceso_(N+1)** = NI_(N+1) - Cargo de capital | {excess_n_plus_1:,.2f} |
-| 5 | **TV** = Exceso_(N+1) / (K_e - g) | {tv:,.2f} |
-| 6 | **PV_TV** = TV × (1+K_e)^(-years) | {pv_tv:,.2f} |
-"""
-                st.markdown(step_md)
+            st.markdown(paso1_md)
 
+            # Paso 2
+            st.markdown(f"#### Paso 2 · Convergencia de ROE y Payout (Año 1 a Año {inputs.years})")
+            st.markdown(
+                "Durante el horizonte explícito, el **ROE** y la tasa de reparto (**Payout**) "
+                "convergen linealmente desde sus niveles iniciales hacia los valores de madurez (*terminales*). "
+                "La fracción retenida ($1 - \\text{Payout}$) reinvierte utilidades y hace crecer el patrimonio ($BV_t$)."
+            )
+            paso2_md = f"""
+| Variable | Año 1 | Año {inputs.years} (Terminal) |
+|----------|-------|--------------------------|
+| ROE proyectado | {first["ROE"]:.2%} | {last["ROE"]:.2%} |
+| Tasa de reparto (Payout) | {first["Payout"]:.2%} | {last["Payout"]:.2%} |
+| Tasa de retención ($1 - \\text{{Payout}}$) | {1.0 - first["Payout"]:.2%} | {1.0 - last["Payout"]:.2%} |
+"""
+            st.markdown(paso2_md)
+
+            # Paso 3
+            st.markdown("#### Paso 3 · Ejemplo del Exceso de Retorno (Año 1)")
+            st.markdown(
+                "Cada año se compara la utilidad neta generada con el **cargo de capital** mínimo exigido "
+                "por los accionistas ($BV_{t-1} \\times K_e$). La diferencia es el exceso de retorno, que luego se descuenta a valor presente."
+            )
+            paso3_md = f"""
+| Paso | Concepto | Fórmula / Sustitución | Resultado |
+|------|----------|------------------------|-----------|
+| 1 | Utilidad neta Año 1 ($NI_1$) | $BV_0 \\times ROE_1 = {inputs.bv_0:,.2f} \\times {first['ROE']:.2%}$ | ${first['Utilidad_Neta']:,.2f}M |
+| 2 | Cargo de capital Año 1 | $BV_0 \\times K_e = {inputs.bv_0:,.2f} \\times {result['ke']:.2%}$ | ${first['Cargo_Capital']:,.2f}M |
+| 3 | **Exceso de retorno Año 1** | $NI_1 - \\text{{Cargo de capital}}$ | **${first['Exceso_Retorno']:,.2f}M** |
+| 4 | Factor de descuento ($t = 1$) | $(1 + {result['ke']:.2%})^{{-1}}$ | {first['Factor_Descuento']:.4f} |
+| 5 | **VP del exceso Año 1** | $\\text{{Exceso}}_1 \\times \\text{{Factor}}$ | **${first['VP_Exceso']:,.2f}M** |
+"""
+            st.markdown(paso3_md)
+            st.info(
+                f"Al repetir este cálculo para los **{inputs.years} años** del horizonte explícito "
+                f"(ver tabla completa en la pestaña **Detalle**), la suma de los valores presentes es **${pv_excess_sum:,.2f}M**."
+            )
+
+            # Paso 4
+            st.markdown(f"#### Paso 4 · Valor Terminal (perpetuidad desde Año {inputs.years + 1})")
+            st.markdown(
+                "Al finalizar el horizonte explícito, se estima el valor de los excesos de retorno a perpetuidad "
+                f"suponiendo que la compañía mantiene $ROE_{{\\text{{terminal}}}} = {inputs.roe_terminal:.2%}$ y crece a tasa $g = {inputs.g_terminal:.2%}$."
+            )
+            paso4_md = f"""
+| Paso | Concepto | Fórmula / Sustitución | Resultado |
+|------|----------|------------------------|-----------|
+| 1 | Patrimonio final ($BV_{{{inputs.years}}}$) | Patrimonio al cierre del año {inputs.years} | ${bv_n:,.2f}M |
+| 2 | Utilidad esperada ($NI_{{{inputs.years + 1}}}$) | $BV_{{{inputs.years}}} \\times ROE_{{\\text{{terminal}}}}$ | ${ni_n_plus_1:,.2f}M |
+| 3 | Cargo de capital | $BV_{{{inputs.years}}} \\times K_e$ | ${capital_charge_n_plus_1:,.2f}M |
+| 4 | Exceso terminal ($\\text{{Exceso}}_{{{inputs.years + 1}}}$) | $NI_{{{inputs.years + 1}}} - \\text{{Cargo de capital}}$ | ${excess_n_plus_1:,.2f}M |
+| 5 | Valor Terminal ($TV_{{{inputs.years}}}$) | $\\text{{Exceso}}_{{{inputs.years + 1}}} / (K_e - g)$ | ${tv:,.2f}M |
+| 6 | **VP del Valor Terminal ($PV_{{TV}}$)** | $TV_{{{inputs.years}}} \\times (1 + K_e)^{{-{inputs.years}}}$ | **${pv_tv:,.2f}M** |
+"""
+            st.markdown(paso4_md)
+
+            # Paso 5
+            st.markdown("#### Paso 5 · Consolidación del Valor del Patrimonio")
+            pct_bv = (inputs.bv_0 / equity_val) if equity_val else 0.0
+            pct_pv_ex = (pv_excess_sum / equity_val) if equity_val else 0.0
+            pct_pv_tv = (pv_tv / equity_val) if equity_val else 0.0
+            val_per_share_str = (
+                f"${result['value_per_share']:,.2f}"
+                if result["value_per_share"] is not None
+                else "N/A (no se ingresaron acciones)"
+            )
+            pbv_str = f"{result['implied_pbv']:.2f}x" if result["implied_pbv"] is not None else "N/A"
+
+            paso5_md = f"""
+| Componente | Valor ($M) | Participación (%) |
+|------------|------------|-------------------|
+| Patrimonio contable inicial ($BV_0$) | ${inputs.bv_0:,.2f} | {pct_bv:.1%} |
+| Suma VP excesos de retorno ($t = 1 \\dots {inputs.years}$) | ${pv_excess_sum:,.2f} | {pct_pv_ex:.1%} |
+| VP del Valor Terminal ($PV_{{TV}}$) | ${pv_tv:,.2f} | {pct_pv_tv:.1%} |
+| **Valor total del Patrimonio (Equity Value)** | **${equity_val:,.2f}** | **100.0%** |
+"""
+            st.markdown(paso5_md)
+            st.markdown(
+                f"- **Múltiplo P/BV implícito:** {pbv_str}\n"
+                f"- **Valor por acción:** {val_per_share_str}\n\n"
+                "**Referencia:** Aswath Damodaran, *Investment Valuation*, capítulo *\"Excess Return Model\"*."
+            )
+
+        # ---- Valor Terminal ----
+        with tab_terminal:
+            st.subheader("Cálculo del Valor Terminal (Perpetuidad)")
+            st.caption(
+                f"Al finalizar el horizonte explícito (Año {inputs.years}), se asume que la compañía alcanza su madurez "
+                f"con un ROE estable ($ROE_{{\\text{{terminal}}}}$) y crece a perpetuidad a una tasa constante $g < K_e$."
+            )
+            st.latex(
+                r"TV_N = \frac{\text{Exceso}_{N+1}}{K_e - g} = \frac{BV_N \times (ROE_{\text{terminal}} - K_e)}{K_e - g} \qquad;\qquad PV_{TV} = \frac{TV_N}{(1 + K_e)^N}"
+            )
+
+            spread_term = inputs.roe_terminal - result["ke"]
+            cap_rate = result["ke"] - inputs.g_terminal
+            discount_factor_n = (1.0 + result["ke"]) ** (-inputs.years)
+            weight_tv = (pv_tv / equity_val) if equity_val else 0.0
+
+            t1, t2, t3, t4 = st.columns(4)
+            t1.metric(f"Exceso Año {inputs.years + 1}", f"${excess_n_plus_1:,.2f}M")
+            t2.metric(f"Valor Terminal (Año {inputs.years})", f"${tv:,.2f}M")
+            t3.metric("VP Valor Terminal (PV_TV)", f"${pv_tv:,.2f}M")
+            t4.metric("Peso en Equity Value", f"{weight_tv:.1%}")
+
+            st.markdown("---")
+
+            term_params_md = f"""
+**Parámetros de entrada del Valor Terminal**
+
+| Parámetro | Símbolo | Valor (%) | Valor (decimal / $M) |
+|-----------|---------|-----------|----------------------|
+| Patrimonio al cierre del horizonte | $BV_{{{inputs.years}}}$ | — | ${bv_n:,.2f}M |
+| ROE objetivo en madurez | $ROE_{{\\text{{terminal}}}}$ | {inputs.roe_terminal:.2%} | {inputs.roe_terminal:.4f} |
+| Costo del Equity | $K_e$ | {result['ke']:.2%} | {result['ke']:.4f} |
+| Crecimiento a perpetuidad | $g$ | {inputs.g_terminal:.2%} | {inputs.g_terminal:.4f} |
+| **Spread de rentabilidad terminal** | $ROE_{{\\text{{terminal}}}} - K_e$ | **{spread_term:+.2%}** | **{spread_term:+.4f}** |
+"""
+            st.markdown(term_params_md)
+
+            term_steps_md = f"""
+**Detalle paso a paso**
+
+| Paso | Concepto | Fórmula / Sustitución | Resultado |
+|------|----------|------------------------|-----------|
+| 1 | Patrimonio final del horizonte | $BV_{{{inputs.years}}}$ (último `BV_Final`) | ${bv_n:,.2f}M |
+| 2 | Utilidad neta esperada (Año {inputs.years + 1}) | $BV_{{{inputs.years}}} \\times ROE_{{\\text{{terminal}}}} = {bv_n:,.2f} \\times {inputs.roe_terminal:.2%}$ | ${ni_n_plus_1:,.2f}M |
+| 3 | Cargo de capital (Año {inputs.years + 1}) | $BV_{{{inputs.years}}} \\times K_e = {bv_n:,.2f} \\times {result['ke']:.2%}$ | ${capital_charge_n_plus_1:,.2f}M |
+| 4 | **Exceso de retorno terminal** | $NI_{{{inputs.years + 1}}} - \\text{{Cargo}} = {ni_n_plus_1:,.2f} - {capital_charge_n_plus_1:,.2f}$ | **${excess_n_plus_1:,.2f}M** |
+| 5 | Tasa de capitalización | $K_e - g = {result['ke']:.2%} - {inputs.g_terminal:.2%}$ | {cap_rate:.2%} ({cap_rate:.4f}) |
+| 6 | **Valor Terminal en Año {inputs.years} ($TV_{{{inputs.years}}}$)** | $\\text{{Exceso}}_{{{inputs.years + 1}}} / (K_e - g) = {excess_n_plus_1:,.2f} / {cap_rate:.4f}$ | **${tv:,.2f}M** |
+| 7 | Factor de descuento ($t = {inputs.years}$) | $(1 + {result['ke']:.2%})^{{-{inputs.years}}}$ | {discount_factor_n:.4f} |
+| 8 | **VP del Valor Terminal ($PV_{{TV}}$)** | $TV_{{{inputs.years}}} \\times {discount_factor_n:.4f}$ | **${pv_tv:,.2f}M** |
+"""
+            st.markdown(term_steps_md)
+
+            if spread_term > 0:
+                st.info(
+                    f"Como $ROE_{{\\text{{terminal}}}}$ ({inputs.roe_terminal:.2%}) > $K_e$ ({result['ke']:.2%}), "
+                    f"la compañía sigue generando valor económico a perpetuidad ($TV_{{{inputs.years}}} > 0$), "
+                    f"aportando el **{weight_tv:.1%}** del Valor Total del Patrimonio."
+                )
+            elif spread_term < 0:
+                st.warning(
+                    f"Como $ROE_{{\\text{{terminal}}}}$ ({inputs.roe_terminal:.2%}) < $K_e$ ({result['ke']:.2%}), "
+                    f"el exceso de retorno terminal es negativo ($TV_{{{inputs.years}}} < 0$), lo que reduce el valor del patrimonio."
+                )
+            else:
+                st.info(
+                    f"Como $ROE_{{\\text{{terminal}}}}$ = $K_e$ ({result['ke']:.2%}), el exceso de retorno a perpetuidad es cero ($TV_{{{inputs.years}}} = 0$)."
+                )
+
+        # ---- Ke (Costo del Equity) ----
+        with tab_ke:
+            st.subheader("Cálculo del Costo del Equity (Kₑ)")
+            st.latex(r"K_e = R_f + (\beta \times ERP) + CRP")
+
+            beta_erp = inputs.beta * inputs.erp
+            rf_plus_beta_erp = inputs.rf + beta_erp
+
+            st.metric("Costo del Equity (Kₑ)", f"{result['ke']:.2%}")
+
+            ke_params_md = f"""
+**Parámetros de entrada**
+
+| Parámetro | Símbolo | Valor (%) | Valor (decimal) |
+|-----------|---------|-----------|-----------------|
+| Tasa libre de riesgo | $R_f$ | {inputs.rf:.2%} | {inputs.rf:.4f} |
+| Beta del sector / compañía | $\\beta$ | — | {inputs.beta:.2f} |
+| Prima de riesgo de mercado | $ERP$ | {inputs.erp:.2%} | {inputs.erp:.4f} |
+| Prima de riesgo país | $CRP$ | {inputs.crp:.2%} | {inputs.crp:.4f} |
+"""
+            st.markdown(ke_params_md)
+
+            ke_steps_md = f"""
+**Detalle paso a paso**
+
+| Paso | Concepto | Fórmula / Sustitución | Resultado (%) | Resultado (decimal) |
+|------|----------|------------------------|---------------|---------------------|
+| 1 | Tasa libre de riesgo | $R_f$ | {inputs.rf:.2%} | {inputs.rf:.4f} |
+| 2 | Prima de riesgo sistémico | $\\beta \\times ERP = {inputs.beta:.2f} \\times {inputs.erp:.2%}$ | {beta_erp:.2%} | {beta_erp:.4f} |
+| 3 | CAPM base | $R_f + (\\beta \\times ERP) = {inputs.rf:.2%} + {beta_erp:.2%}$ | {rf_plus_beta_erp:.2%} | {rf_plus_beta_erp:.4f} |
+| 4 | Prima de riesgo país | $CRP$ | {inputs.crp:.2%} | {inputs.crp:.4f} |
+| 5 | **Costo del Equity ($K_e$)** | $R_f + (\\beta \\times ERP) + CRP = {rf_plus_beta_erp:.2%} + {inputs.crp:.2%}$ | **{result['ke']:.2%}** | **{result['ke']:.4f}** |
+"""
+            st.markdown(ke_steps_md)
 
     else:
         st.info("Configure los parámetros en la barra lateral y haga clic en **Run valuation** para ejecutar el modelo.")
