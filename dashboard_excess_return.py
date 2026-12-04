@@ -8,7 +8,20 @@ from dataclasses import replace
 from datetime import date
 import pandas as pd
 import streamlit as st
-from excess_return_model import ExcessReturnInputs, calculate_excess_return_valuation
+from excess_return_model import (
+    ARCHETYPE_RULES,
+    HARD_CAP_PAYOUT,
+    ExcessReturnInputs,
+    calculate_excess_return_valuation,
+)
+
+ARCHETYPE_OPTIONS: list[str] = [
+    "Fintech / Neobanco",
+    "Banco Tradicional (Comercial / Universal)",
+    "División Financiera Cautiva (Captive Finance)",
+    "Aseguradora (Vida / P&C)",
+    "Banca de Inversión / Gestión de Activos",
+]
 
 
 def _build_spread_comparison_df(
@@ -70,7 +83,92 @@ def _load_json_to_inputs(json_data: dict) -> ExcessReturnInputs:
         g_terminal=json_data.get("g_terminal"),
         years=json_data.get("years"),
         shares_outstanding=json_data.get("shares_outstanding"),
+        financial_archetype=json_data.get("financial_archetype", ARCHETYPE_OPTIONS[0]),
     )
+
+
+SPREAD_OPTIONS: dict[str, float | None] = {
+    "0.0% (Estándar / Conservador)": 0.0,
+    "+0.5%": 0.005,
+    "+1.0%": 0.01,
+    "+1.5%": 0.015,
+    "+2.0%": 0.02,
+    "+2.5%": 0.025,
+    "Personalizado": None,
+}
+
+
+def _apply_json_to_session_state(data: dict) -> None:
+    """Populate st.session_state widget keys from an exported or flat JSON dict."""
+    if not isinstance(data, dict):
+        raise ValueError("El archivo JSON debe contener un objeto JSON válido.")
+
+    payload = data["inputs"] if isinstance(data.get("inputs"), dict) else data
+    if not isinstance(payload, dict) or not payload:
+        raise ValueError("El archivo JSON no contiene parámetros de entrada válidos.")
+
+    if payload.get("company_name") is not None:
+        st.session_state["company_name"] = str(payload["company_name"])
+
+    if payload.get("financial_archetype") in ARCHETYPE_RULES:
+        st.session_state["financial_archetype"] = payload["financial_archetype"]
+        st.session_state["_prev_financial_archetype"] = payload["financial_archetype"]
+
+    float_keys = (
+        "bv_0",
+        "net_income_initial",
+        "payout_initial",
+        "rf",
+        "beta",
+        "erp",
+        "crp",
+        "g_terminal",
+    )
+    for key in float_keys:
+        if key in payload and payload[key] is not None:
+            st.session_state[key] = float(payload[key])
+
+    # Fallback: if net_income_initial wasn't provided, derive it from roe_initial * bv_0
+    if "net_income_initial" not in payload and payload.get("roe_initial") is not None and payload.get("bv_0") is not None:
+        st.session_state["net_income_initial"] = float(payload["roe_initial"]) * float(payload["bv_0"])
+
+    if "shares_outstanding" in payload:
+        st.session_state["shares_outstanding"] = (
+            float(payload["shares_outstanding"]) if payload["shares_outstanding"] is not None else 0.0
+        )
+
+    if "years" in payload and payload["years"] is not None:
+        st.session_state["years"] = int(payload["years"])
+
+    if payload.get("valuation_date"):
+        raw_date = payload["valuation_date"]
+        if isinstance(raw_date, str):
+            st.session_state["valuation_date"] = date.fromisoformat(raw_date[:10])
+        elif isinstance(raw_date, date):
+            st.session_state["valuation_date"] = raw_date
+
+    # Restore Spread Terminal selection (or infer it from roe_terminal for older JSONs)
+    if payload.get("spread_terminal_choice") in SPREAD_OPTIONS:
+        st.session_state["spread_terminal_choice"] = payload["spread_terminal_choice"]
+        if payload.get("spread_terminal_custom") is not None:
+            st.session_state["spread_terminal_custom"] = float(payload["spread_terminal_custom"])
+    elif payload.get("roe_terminal") is not None:
+        rf_val = float(payload.get("rf", st.session_state.get("rf", 4.9)))
+        beta_val = float(payload.get("beta", st.session_state.get("beta", 1.1)))
+        erp_val = float(payload.get("erp", st.session_state.get("erp", 4.5)))
+        crp_val = float(payload.get("crp", st.session_state.get("crp", 0.0)))
+        ke_val = (rf_val / 100.0) + (beta_val * (erp_val / 100.0)) + (crp_val / 100.0)
+        inferred_spread = float(payload["roe_terminal"]) - ke_val
+
+        matched_label = next(
+            (lbl for lbl, val in SPREAD_OPTIONS.items() if val is not None and abs(inferred_spread - val) < 1e-4),
+            None,
+        )
+        if matched_label is not None:
+            st.session_state["spread_terminal_choice"] = matched_label
+        else:
+            st.session_state["spread_terminal_choice"] = "Personalizado"
+            st.session_state["spread_terminal_custom"] = round(inferred_spread * 100.0, 2)
 
 
 def main():
@@ -91,20 +189,34 @@ def main():
         "Cargar JSON de empresa valorada", type=["json"], help="Carga un archivo .json previamente exportado para rellenar los parámetros."
     )
     if uploaded_file is not None:
+        file_id = getattr(uploaded_file, "file_id", f"{uploaded_file.name}:{uploaded_file.size}")
         try:
-            data = json.load(uploaded_file)
-            # Store loaded values in session_state so UI widgets can read them
-            for key, value in data.items():
-                st.session_state[key] = value
+            if st.session_state.get("_loaded_json_id") != file_id:
+                data = json.load(uploaded_file)
+                _apply_json_to_session_state(data)
+                st.session_state["_loaded_json_id"] = file_id
             st.sidebar.success("Archivo JSON cargado correctamente.")
         except Exception as exc:
             st.sidebar.error(f"Error al leer JSON: {exc}")
+    else:
+        st.session_state.pop("_loaded_json_id", None)
+
+    # Helper to fetch a value from session_state if present, otherwise default
+    def _state(key, default):
+        return st.session_state.get(key, default)
 
     # Nombre de la compañía a valorar (texto libre)
     company_name = st.sidebar.text_input(
         "Nombre de la compañía",
-        value="",
+        value=_state("company_name", ""),
         placeholder="Ej. Nu Holdings",
+        key="company_name",
+    )
+    financial_archetype = st.sidebar.selectbox(
+        "Tipo de Entidad Financiera",
+        options=ARCHETYPE_OPTIONS,
+        index=0,
+        key="financial_archetype",
     )
     # Usamos el nombre como "preset" solo para cargar valores por defecto.
     # Si el usuario deja el campo vacío, tomamos el preset "Nu" por defecto.
@@ -131,10 +243,6 @@ def main():
         default_g_term = 3.00
         default_years = 5
 
-    # Helper to fetch a value from session_state if present, otherwise default
-    def _state(key, default):
-        return st.session_state.get(key, default)
-
     bv_0 = st.sidebar.number_input(
         "Patrimonio Contable Inicial (BV₀, $M)",
         min_value=1.0,
@@ -154,8 +262,11 @@ def main():
         key="net_income_initial",
     )
     # Fecha de elaboración de la valoración
-    valuation_date = st.sidebar.date_input("Fecha de elaboración de la valoración", value=date.today())
-    st.session_state["valuation_date"] = valuation_date
+    valuation_date = st.sidebar.date_input(
+        "Fecha de elaboración de la valoración",
+        value=_state("valuation_date", date.today()),
+        key="valuation_date",
+    )
 
     # ROE inicial se calcula automáticamente a partir de NI₀ / BV₀
     roe_initial_calc = net_income_initial / bv_0 if bv_0 != 0 else 0.0
@@ -202,22 +313,26 @@ def main():
     # ---------------------------------------------------------------
     # Spread Terminal -> ROE Terminal = Ke + Spread Terminal
     # ---------------------------------------------------------------
-    spread_options = {
-        "0.0% (Estándar / Conservador)": 0.0,
-        "+1.0%": 0.01,
-        "+1.5%": 0.015,
-        "+2.0%": 0.02,
-        "+2.5%": 0.025,
-        "Personalizado": None,
-    }
+    archetype_rule = ARCHETYPE_RULES[financial_archetype]
+    if st.session_state.get("_prev_financial_archetype") != financial_archetype:
+        if st.session_state.get("spread_terminal_choice") != "Personalizado":
+            default_spread = archetype_rule["default_spread"]
+            matched_spread_label = next(
+                (lbl for lbl, val in SPREAD_OPTIONS.items() if val is not None and abs(val - default_spread) < 1e-6),
+                None,
+            )
+            if matched_spread_label is not None:
+                st.session_state["spread_terminal_choice"] = matched_spread_label
+        st.session_state["_prev_financial_archetype"] = financial_archetype
+
     spread_choice = st.sidebar.selectbox(
         "Spread Terminal (ROE_term - Kₑ)",
-        options=list(spread_options.keys()),
+        options=list(SPREAD_OPTIONS.keys()),
         index=0,
         key="spread_terminal_choice",
         help="Por defecto es 0.0% (conservador: ROE terminal = Kₑ). Seleccione un spread positivo si espera ventaja competitiva sostenible.",
     )
-    if spread_options[spread_choice] is None:
+    if SPREAD_OPTIONS[spread_choice] is None:
         spread_pct = st.sidebar.number_input(
             "Spread Terminal personalizado (%)",
             min_value=-5.0,
@@ -228,7 +343,7 @@ def main():
         )
         spread_term = spread_pct / 100.0
     else:
-        spread_term = spread_options[spread_choice]
+        spread_term = SPREAD_OPTIONS[spread_choice]
 
     roe_term = ke_calc + spread_term
     st.sidebar.metric(
@@ -272,6 +387,19 @@ def main():
         "Acciones en Circulación (opcional, millones)", min_value=0.0, value=_state("shares_outstanding", 0.0), step=10.0, key="shares_outstanding",
     )
 
+    # Advertencias prudenciales por arquetipo debajo de los inputs
+    if spread_term > archetype_rule["max_spread"] + 1e-9:
+        st.sidebar.warning(
+            f"⚠️ El Spread Terminal efectivo ({spread_term:+.2%}) supera el máximo recomendado "
+            f"({archetype_rule['max_spread']:+.2%}) para {financial_archetype}."
+        )
+    if pay_term_calc > archetype_rule["max_payout"] + 1e-9:
+        st.sidebar.warning(
+            f"⚠️ El Payout Terminal resultante ({pay_term_calc:.2%}) supera el techo prudencial "
+            f"({archetype_rule['max_payout']:.0%}) para {financial_archetype} "
+            f"(límite absoluto del sistema: {HARD_CAP_PAYOUT:.0%})."
+        )
+
     # ---------------------------------------------------------------------------
     # Botón de ejecución
     # ---------------------------------------------------------------------------
@@ -290,6 +418,7 @@ def main():
                 g_terminal=g_term_dec,
                 years=years,
                 shares_outstanding=shares if shares > 0 else None,
+                financial_archetype=financial_archetype,
             )
             result = calculate_excess_return_valuation(inputs)
         except ValueError as exc:
@@ -306,7 +435,12 @@ def main():
         with tab_summary:
             display_company = company_name.strip() if company_name.strip() else "Caso Base (Nu Holdings)"
             st.subheader(f"Resumen Ejecutivo · {display_company}")
-            st.caption(f"Fecha de valoración: {valuation_date.strftime('%Y-%m-%d')} · Horizonte explícito: {years} años")
+            st.caption(
+                f"Fecha de valoración: {valuation_date.strftime('%Y-%m-%d')} · "
+                f"Horizonte explícito: {years} años · {result['regime']} · {financial_archetype}"
+            )
+            for warn_msg in result.get("warnings", []):
+                st.warning(warn_msg)
 
             c1, c2, c3, c4 = st.columns(4)
             c1.metric("Valor Patrimonio ($M)", f"${result['equity_value']:,.1f}")
@@ -342,6 +476,7 @@ def main():
                 assumptions_md = f"""
 | Parámetro | Valor |
 |-----------|-------|
+| Tipo de Entidad | {financial_archetype} |
 | ROE (Inicial → Terminal) | {inputs.roe_initial:.2%} → {inputs.roe_terminal:.2%} |
 | Payout (Inicial → Terminal) | {inputs.payout_initial:.2%} → {inputs.payout_terminal:.2%} |
 | Costo del Patrimonio ($K_e$) | {result['ke']:.2%} |
@@ -362,6 +497,9 @@ def main():
             # Botón para exportar resultados a JSON
             export_dict = {
                 "inputs": {
+                    "company_name": company_name,
+                    "financial_archetype": financial_archetype,
+                    "valuation_date": valuation_date.isoformat(),
                     "bv_0": bv_0,
                     "net_income_initial": net_income_initial,
                     "roe_initial": roe_initial_calc,
@@ -373,6 +511,8 @@ def main():
                     "erp": erp,
                     "crp": crp,
                     "g_terminal": g_term,
+                    "spread_terminal_choice": spread_choice,
+                    "spread_terminal_custom": spread_term * 100.0,
                     "years": years,
                     "shares_outstanding": shares if shares > 0 else None,
                 },
