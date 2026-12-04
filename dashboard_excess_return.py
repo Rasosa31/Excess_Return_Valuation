@@ -649,13 +649,13 @@ def main():
                 "Se parte del patrimonio contable actual ($BV_0$), la utilidad neta inicial ($NI_0$) "
                 "y el costo del patrimonio ($K_e$) calculado en la pestaña **Ke**."
             )
-            paso1_md = f"""
+            paso1_md = rf"""
 | Concepto | Fórmula | Valor |
 |----------|---------|-------|
 | Patrimonio contable inicial ($BV_0$) | Dato de entrada | ${inputs.bv_0:,.2f}M |
 | Utilidad neta inicial ($NI_0$) | Dato de entrada | ${ni_0:,.2f}M |
-| ROE inicial ($ROE_0$) | $NI_0 / BV_0 = {ni_0:,.2f} / {inputs.bv_0:,.2f}$ | {inputs.roe_initial:.2%} |
-| Costo del Equity ($K_e$) | $R_f + (\\beta \\times ERP) + CRP$ | {result['ke']:.2%} |
+| ROE inicial ($ROE_0$) | $NI_0 / BV_0 = {ni_0:,.2f} / {inputs.bv_0:,.2f} = {inputs.roe_initial * 100:.2f}\%$ | {inputs.roe_initial:.2%} |
+| Costo del Equity ($K_e$) | $R_f + (\beta \times ERP) + CRP$ | {result['ke']:.2%} |
 """
             st.markdown(paso1_md)
 
@@ -681,14 +681,14 @@ def main():
                 "Cada año se compara la utilidad neta generada con el **cargo de capital** mínimo exigido "
                 "por los accionistas ($BV_{t-1} \\times K_e$). La diferencia es el exceso de retorno, que luego se descuenta a valor presente."
             )
-            paso3_md = f"""
+            paso3_md = rf"""
 | Paso | Concepto | Fórmula / Sustitución | Resultado |
 |------|----------|------------------------|-----------|
-| 1 | Utilidad neta Año 1 ($NI_1$) | $BV_0 \\times ROE_1 = {inputs.bv_0:,.2f} \\times {first['ROE']:.2%}$ | ${first['Utilidad_Neta']:,.2f}M |
-| 2 | Cargo de capital Año 1 | $BV_0 \\times K_e = {inputs.bv_0:,.2f} \\times {result['ke']:.2%}$ | ${first['Cargo_Capital']:,.2f}M |
-| 3 | **Exceso de retorno Año 1** | $NI_1 - \\text{{Cargo de capital}}$ | **${first['Exceso_Retorno']:,.2f}M** |
-| 4 | Factor de descuento ($t = 1$) | $(1 + {result['ke']:.2%})^{{-1}}$ | {first['Factor_Descuento']:.4f} |
-| 5 | **VP del exceso Año 1** | $\\text{{Exceso}}_1 \\times \\text{{Factor}}$ | **${first['VP_Exceso']:,.2f}M** |
+| 1 | Utilidad neta Año 1 ($NI_1$) | $BV_0 \times ROE_1 = {inputs.bv_0:,.2f} \times {first['ROE'] * 100:.2f}\%$ | ${first['Utilidad_Neta']:,.2f}M |
+| 2 | Cargo de capital Año 1 | $BV_0 \times K_e = {inputs.bv_0:,.2f} \times {result['ke'] * 100:.2f}\%$ | ${first['Cargo_Capital']:,.2f}M |
+| 3 | **Exceso de retorno Año 1** | $NI_1 - \text{{Cargo de capital}}$ | **${first['Exceso_Retorno']:,.2f}M** |
+| 4 | Factor de descuento ($t = 1$) | $(1 + {result['ke'] * 100:.2f}\%)^{{-1}}$ | {first['Factor_Descuento']:.4f} |
+| 5 | **VP del exceso Año 1** | $\text{{Exceso}}_1 \times \text{{Factor}}$ | **${first['VP_Exceso']:,.2f}M** |
 """
             st.markdown(paso3_md)
             st.info(
@@ -700,7 +700,7 @@ def main():
             st.markdown(f"#### Paso 4 · Valor Terminal (perpetuidad desde Año {inputs.years + 1})")
             st.markdown(
                 "Al finalizar el horizonte explícito, se estima el valor de los excesos de retorno a perpetuidad "
-                f"suponiendo que la compañía mantiene $ROE_{{\\text{{terminal}}}} = {inputs.roe_terminal:.2%}$ y crece a tasa $g = {inputs.g_terminal:.2%}$."
+                rf"suponiendo que la compañía mantiene $ROE_{{\text{{terminal}}}} = {inputs.roe_terminal * 100:.2f}\%$ y crece a tasa $g = {inputs.g_terminal * 100:.2f}\%$."
             )
             paso4_md = f"""
 | Paso | Concepto | Fórmula / Sustitución | Resultado |
