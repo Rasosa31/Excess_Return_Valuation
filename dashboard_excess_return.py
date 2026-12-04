@@ -4,9 +4,53 @@
 # ----------------------------------------------------------
 
 import json
-import streamlit as st
+from dataclasses import replace
 from datetime import date
+import pandas as pd
+import streamlit as st
 from excess_return_model import ExcessReturnInputs, calculate_excess_return_valuation
+
+
+def _build_spread_comparison_df(
+    base_inputs: ExcessReturnInputs, ke: float, selected_spread: float
+) -> pd.DataFrame:
+    """Construye una tabla comparativa de valoración para distintos Spreads Terminales."""
+    spreads = [0.0, 0.01, 0.015, 0.02, 0.025]
+    if all(abs(selected_spread - s) >= 1e-6 for s in spreads):
+        spreads.append(selected_spread)
+        spreads.sort()
+
+    rows: list[dict] = []
+    for s in spreads:
+        roe_s = ke + s
+        if roe_s <= 0:
+            payout_s = 0.0
+        else:
+            payout_s = max(0.0, min(1.0, 1.0 - (base_inputs.g_terminal / roe_s)))
+
+        scenario_inputs = replace(
+            base_inputs,
+            roe_terminal=roe_s,
+            payout_terminal=payout_s,
+        )
+        res = calculate_excess_return_valuation(scenario_inputs)
+
+        label = f"{s:+.1%}" if s != 0 else "0.0% (Conservador)"
+        if abs(s - selected_spread) < 1e-6:
+            label += " ★"
+
+        row = {
+            "Spread Terminal": label,
+            "ROE Terminal": f"{roe_s:.2%}",
+            "Payout Terminal": f"{payout_s:.2%}",
+            "Valor Patrimonio ($M)": f"${res['equity_value']:,.1f}",
+            "P/BV Implícito": f"{res['implied_pbv']:.2f}x" if res["implied_pbv"] is not None else "N/A",
+        }
+        if res["value_per_share"] is not None:
+            row["Valor por Acción ($)"] = f"${res['value_per_share']:,.2f}"
+        rows.append(row)
+
+    return pd.DataFrame(rows)
 
 
 def _load_json_to_inputs(json_data: dict) -> ExcessReturnInputs:
@@ -70,9 +114,7 @@ def main():
     # Default values for the chosen preset
     if preset.startswith("Nu"):
         default_bv = 8500.0
-        default_roe_term = 0.16
         default_pay_init = 0.0
-        default_pay_term = 0.50
         default_rf = 4.90
         default_beta = 1.10
         default_erp = 4.50
@@ -81,9 +123,7 @@ def main():
         default_years = 10
     else:
         default_bv = 12000.0
-        default_roe_term = 0.11
         default_pay_init = 0.60
-        default_pay_term = 0.72
         default_rf = 4.90
         default_beta = 1.15
         default_erp = 4.50
@@ -120,17 +160,7 @@ def main():
     # ROE inicial se calcula automáticamente a partir de NI₀ / BV₀
     roe_initial_calc = net_income_initial / bv_0 if bv_0 != 0 else 0.0
     st.sidebar.metric("ROE Inicial calculado", f"{roe_initial_calc:.2%}")
-    # Guardar el valor calculado en session_state para que sea usado por el modelo
     st.session_state["roe_initial"] = roe_initial_calc
-
-    roe_term = st.sidebar.slider(
-        "ROE Terminal (decimal)",
-        min_value=0.0,
-        max_value=1.0,
-        value=_state("roe_terminal", default_roe_term),
-        step=0.01,
-        key="roe_terminal",
-    )
 
     pay_init = st.sidebar.slider(
         "Payout Inicial (decimal)",
@@ -139,14 +169,6 @@ def main():
         value=_state("payout_initial", default_pay_init),
         step=0.01,
         key="payout_initial",
-    )
-    pay_term = st.sidebar.slider(
-        "Payout Terminal (decimal)",
-        min_value=0.0,
-        max_value=1.0,
-        value=_state("payout_terminal", default_pay_term),
-        step=0.01,
-        key="payout_terminal",
     )
     years = st.sidebar.slider(
         "Horizonte Explícito (años)",
@@ -169,9 +191,83 @@ def main():
     crp = st.sidebar.number_input(
         "Country Risk Premium CRP (%)", min_value=0.0, max_value=20.0, value=_state("crp", default_crp), step=0.1, key="crp",
     )
+    ke_calc = (rf / 100.0) + (beta * (erp / 100.0)) + (crp / 100.0)
+    st.sidebar.metric("Costo del Equity (Kₑ) calculado", f"{ke_calc:.2%}")
+
     g_term = st.sidebar.number_input(
         "Crecimiento Terminal g (%)", min_value=0.0, max_value=10.0, value=_state("g_terminal", default_g_term), step=0.1, key="g_terminal",
     )
+    g_term_dec = g_term / 100.0
+
+    # ---------------------------------------------------------------
+    # Spread Terminal -> ROE Terminal = Ke + Spread Terminal
+    # ---------------------------------------------------------------
+    spread_options = {
+        "0.0% (Estándar / Conservador)": 0.0,
+        "+1.0%": 0.01,
+        "+1.5%": 0.015,
+        "+2.0%": 0.02,
+        "+2.5%": 0.025,
+        "Personalizado": None,
+    }
+    spread_choice = st.sidebar.selectbox(
+        "Spread Terminal (ROE_term - Kₑ)",
+        options=list(spread_options.keys()),
+        index=0,
+        key="spread_terminal_choice",
+        help="Por defecto es 0.0% (conservador: ROE terminal = Kₑ). Seleccione un spread positivo si espera ventaja competitiva sostenible.",
+    )
+    if spread_options[spread_choice] is None:
+        spread_pct = st.sidebar.number_input(
+            "Spread Terminal personalizado (%)",
+            min_value=-5.0,
+            max_value=15.0,
+            value=_state("spread_terminal_custom", 0.0),
+            step=0.25,
+            key="spread_terminal_custom",
+        )
+        spread_term = spread_pct / 100.0
+    else:
+        spread_term = spread_options[spread_choice]
+
+    roe_term = ke_calc + spread_term
+    st.sidebar.metric(
+        "ROE Terminal calculado",
+        f"{roe_term:.2%}",
+        delta=f"{spread_term:+.2%} vs Kₑ",
+    )
+    st.session_state["roe_terminal"] = roe_term
+
+    # Payout terminal calculado automáticamente: 1 - (g_terminal / roe_terminal)
+    if roe_term <= 0.0:
+        st.sidebar.error(
+            f"⚠️ ROE Terminal ({roe_term:.2%}) ≤ 0%. No es posible calcular un Payout Terminal sostenible; se fija en 0.00%."
+        )
+        pay_term_calc = 0.0
+    else:
+        pay_term_raw = 1.0 - (g_term_dec / roe_term)
+        if roe_term <= g_term_dec:
+            st.sidebar.warning(
+                f"⚠️ ROE Terminal ({roe_term:.2%}) ≤ g terminal ({g_term_dec:.2%}). "
+                f"El Payout resultante ({pay_term_raw:.2%}) es ≤ 0%; se ajusta a 0.00%."
+            )
+            pay_term_calc = 0.0
+        elif pay_term_raw < 0.0 or pay_term_raw > 1.0:
+            st.sidebar.warning(
+                f"⚠️ Payout Terminal calculado ({pay_term_raw:.2%}) fuera del rango razonable [0%, 100%]; "
+                "se acota automáticamente."
+            )
+            pay_term_calc = max(0.0, min(1.0, pay_term_raw))
+        else:
+            pay_term_calc = pay_term_raw
+
+    st.sidebar.metric(
+        "Payout Terminal calculado",
+        f"{pay_term_calc:.2%}",
+        help="Calculado automáticamente como 1 - (g_terminal / ROE_terminal).",
+    )
+    st.session_state["payout_terminal"] = pay_term_calc
+
     shares = st.sidebar.number_input(
         "Acciones en Circulación (opcional, millones)", min_value=0.0, value=_state("shares_outstanding", 0.0), step=10.0, key="shares_outstanding",
     )
@@ -186,12 +282,12 @@ def main():
                 roe_initial=roe_initial_calc,
                 roe_terminal=roe_term,
                 payout_initial=pay_init,
-                payout_terminal=pay_term,
+                payout_terminal=pay_term_calc,
                 rf=rf / 100.0,
                 beta=beta,
                 erp=erp / 100.0,
                 crp=crp / 100.0,
-                g_terminal=g_term / 100.0,
+                g_terminal=g_term_dec,
                 years=years,
                 shares_outstanding=shares if shares > 0 else None,
             )
@@ -254,6 +350,15 @@ def main():
 """
                 st.markdown(assumptions_md)
 
+            st.markdown("---")
+            st.markdown("**Comparativa por Spread Terminal ($ROE_{\\text{term}} = K_e + \\text{Spread}$)**")
+            st.caption(
+                "Transparencia entre el escenario conservador (Spread = 0.0%, sin exceso de retorno a perpetuidad) "
+                "y escenarios con ventaja competitiva sostenible (★ indica el escenario elegido)."
+            )
+            spread_comp_df = _build_spread_comparison_df(inputs, result["ke"], spread_term)
+            st.dataframe(spread_comp_df, hide_index=True, width="stretch")
+
             # Botón para exportar resultados a JSON
             export_dict = {
                 "inputs": {
@@ -262,7 +367,7 @@ def main():
                     "roe_initial": roe_initial_calc,
                     "roe_terminal": roe_term,
                     "payout_initial": pay_init,
-                    "payout_terminal": pay_term,
+                    "payout_terminal": pay_term_calc,
                     "rf": rf,
                     "beta": beta,
                     "erp": erp,

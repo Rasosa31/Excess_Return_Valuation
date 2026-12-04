@@ -55,9 +55,9 @@ Todos los cálculos están implementados en la función `calculate_excess_return
 | **Nombre de la compañía** (texto libre) | Nombre descriptivo de la empresa a valorar. | Información externa (ej. nombre legal de la compañía). | No afecta el cálculo; sirve solo para identificación. |
 | **Patrimonio Contable Inicial (BV₀, $M)** | Valor contable del patrimonio al inicio del horizonte. | Balance general (activo‑pasivo) de la empresa. | Debe expresarse en **millones de dólares** (o la moneda que elijas). |
 | **Utilidad Neta Inicial (NI₀, $M)** | Utilidad neta del último año reportado. | Estado de resultados. | Se usa para calcular `ROE₀` automáticamente (`NI₀ / BV₀`). |
-| **ROE Terminal (decimal)** | ROE esperado al final del horizonte (ej. 0.14 = 14 %). | Análisis de la madurez de la empresa, comparables sectoriales. | Valor típico para bancos: 12‑16 %.
+| **Spread Terminal / ROE Terminal** | Diferencial sobre $K_e$ (`0.0%` conservador por defecto, `+1.0%`, `+1.5%`, `+2.0%`, `+2.5%` o personalizado). | Calcula automáticamente `ROE_terminal = Kₑ + Spread`. | Evita inconsistencias entre `ROE_terminal`, `Kₑ` y `g`. |
 | **Payout Inicial (decimal)** | Proporción de dividendos del primer año (0‑1). | Declaraciones de dividendos actuales. | 0 % si la empresa no paga dividendos. |
-| **Payout Terminal (decimal)** | Proporción de dividendos esperada al final del horizonte. | Tendencia de política de dividendos, comparables. | Valores comunes: 0.50‑0.70 para instituciones maduras. |
+| **Payout Terminal (calculado)** | Proporción de dividendos esperada en madurez. | Calculado automáticamente: `1 - (g_terminal / ROE_terminal)`. | Refleja la tasa de reparto sostenible en perpetuidad. |
 | **Tasa libre de riesgo (Rf, %)** | Rendimiento de un activo sin riesgo (ej. bonos del tesoro). | Fuente: Bloomberg, Treasury.gov, página del banco central. | Introducir como **porcentaje decimal** (4.90 % → `0.049`). |
 | **Beta (β)** | Sensibilidad del stock al mercado. | Calculado por regresión contra un índice (S&P 500, MSCI World). | Si no hay betas locales, usar betas sectoriales. |
 | **Prima de riesgo de mercado (ERP, %)** | Diferencial esperado entre el mercado y la tasa libre. | Estudios de mercado (Damodaran, Reuters). | 4.50 % → `0.045`. |
@@ -102,7 +102,7 @@ streamlit run app.py
 - Se abrirá una pestaña del navegador en `http://localhost:8501`.
 - En la barra lateral tendrás todas las cajas descritas en la sección 3.
 - Tras rellenar los parámetros y pulsar **Run valuation**, la app mostrará 6 pestañas:
-  - **Resumen:** KPIs principales (`Valor Patrimonio`, `P/BV Implícito`, `Kₑ`, `Valor por Acción`), composición porcentual del valor ($BV_0$, $\text{VP Excesos}$, $PV_{TV}$), supuestos clave y botón para **exportar a JSON**.
+  - **Resumen:** KPIs principales (`Valor Patrimonio`, `P/BV Implícito`, `Kₑ`, `Valor por Acción`), composición porcentual del valor ($BV_0$, $\text{VP Excesos}$, $PV_{TV}$), supuestos clave, tabla comparativa por **Spread Terminal** (`0.0%` vs `+1.0%`…`+2.5%`) y botón para **exportar a JSON**.
   - **FCFE:** Proyección año a año del Flujo de Caja Libre al Accionista (`FCFE = Utilidad Neta × Payout`), exceso de retorno y valor presente, con métricas acumuladas y descarga a **CSV**.
   - **Gráficos:** Evolución del ROE, utilidad neta y valor presente del exceso de retorno.
   - **Cálculo detallado:** Desarrollo didáctico en 5 pasos con fórmula general en LaTeX, métricas resumen y consolidación del patrimonio.
